@@ -810,11 +810,17 @@ def _merge_local_records(
 
     by_row_idx = {r["row_idx"]: idx for idx, r in enumerate(rows) if "row_idx" in r}
     for le in local_edits:
+        r_idx = le["row_idx"]
+        op = (le["operation"] or "").lower()
+        if op == "delete" and not le["synced_to_sheets"]:
+            rows = [r for r in rows if r.get("row_idx") != r_idx]
+            by_row_idx = {r["row_idx"]: idx for idx, r in enumerate(rows) if "row_idx" in r}
+            continue
+
         try:
             local_item = json.loads(le["record_data"])
         except Exception:
             continue
-        r_idx = le["row_idx"]
         local_item["row_idx"] = r_idx
         local_item["_is_local"] = True
         local_item["_synced_to_sheets"] = bool(le["synced_to_sheets"])
@@ -827,7 +833,7 @@ def _merge_local_records(
             by_row_idx[r_idx] = len(rows)
             rows.append(local_item)
 
-    rows.sort(key=lambda r: int(r.get("row_idx") or 0))
+    rows.sort(key=lambda r: (int(r.get("row_idx") or 0), int(clean_num(r.get("No"), 0) or 0)))
     return rows
 
 
@@ -933,6 +939,24 @@ def _write_row_to_worksheet(worksheet, target_row: int, values_to_save: List[Any
         end_col_letter = chr(ord("A") + len(values_to_save) - 1)
         update_range = f"A{target_row}:{end_col_letter}{target_row}"
         worksheet.update(range_name=update_range, values=[values_to_save], value_input_option="USER_ENTERED")
+
+
+def _shift_local_rows_after_delete(cursor: sqlite3.Cursor, mod: str, deleted_row_idx: int) -> None:
+    cursor.execute(
+        "SELECT id, row_idx, record_data FROM cultivation_records WHERE module = ? AND row_idx > ? ORDER BY row_idx ASC",
+        (mod, deleted_row_idx),
+    )
+    for row in cursor.fetchall():
+        new_r_idx = int(row["row_idx"]) - 1
+        try:
+            obj = json.loads(row["record_data"])
+        except Exception:
+            obj = {}
+        obj["row_idx"] = new_r_idx
+        cursor.execute(
+            "UPDATE cultivation_records SET row_idx = ?, record_data = ? WHERE id = ?",
+            (new_r_idx, json.dumps(obj), row["id"]),
+        )
 
 
 def _build_recap_payload(
@@ -1501,6 +1525,138 @@ def update_cultivation_record(module: str, row_idx: int, payload: CultivationRec
 
 
 # ====================================================================
+# 4B. DELETE RECORD
+# ====================================================================
+@router.delete("/{module}/{row_idx}")
+def delete_cultivation_record(module: str, row_idx: int):
+    mod = normalize_module(module)
+    if mod == "recap":
+        raise HTTPException(status_code=400, detail="Modul rekap bersifat ringkasan otomatis dan tidak dapat dihapus manual.")
+    if row_idx < 2:
+        raise HTTPException(status_code=400, detail="Nomor baris (row_idx) tidak valid. Baris 1 adalah header.")
+
+    sheet_title = SHEET_NAMES[mod]
+
+    conn = get_db()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, operation, synced_to_sheets, record_data FROM cultivation_records WHERE module = ? AND row_idx = ? ORDER BY id DESC LIMIT 1",
+            (mod, row_idx),
+        )
+        existing_local = cursor.fetchone()
+    finally:
+        conn.close()
+
+    # Jika record baru dibuat secara offline dan belum pernah disinkronkan ke Google Sheets, cukup hapus dari SQLite
+    if existing_local and existing_local["operation"] == "create" and not existing_local["synced_to_sheets"]:
+        conn = get_db()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM cultivation_records WHERE module = ? AND row_idx = ?", (mod, row_idx))
+            _shift_local_rows_after_delete(cursor, mod, row_idx)
+            conn.commit()
+        except Exception as db_err:
+            conn.rollback()
+            raise HTTPException(status_code=500, detail=f"Gagal menghapus data lokal: {str(db_err)}")
+        finally:
+            conn.close()
+
+        invalidate_cultivation_cache(mod)
+        return {
+            "status": "success",
+            "message": f"Data lokal {sheet_title} baris #{row_idx} berhasil dihapus!",
+            "row_idx": row_idx,
+            "synced_to_sheets": True,
+        }
+
+    client = get_gspread_client()
+    sheets_deleted = False
+    warning_msg = None
+    updated_sampling_rows = None
+
+    if client:
+        try:
+            sh = client.open_by_key(LOGBOOK_SPREADSHEET_ID)
+            w = sh.worksheet(sheet_title)
+            all_vals = w.get_all_values()
+            if row_idx - 1 >= len(all_vals):
+                raise HTTPException(status_code=404, detail=f"Baris #{row_idx} tidak ditemukan pada sheet {sheet_title}.")
+            target_cells = all_vals[row_idx - 1]
+            if _is_footer_row(target_cells):
+                raise HTTPException(status_code=400, detail="Tidak dapat menghapus baris Petunjuk/Catatan pada Google Sheets.")
+
+            w.delete_rows(row_idx)
+            sheets_deleted = True
+
+            if mod == "sampling":
+                _, updated_sampling_rows = _parse_sheet_table_rows("sampling", w.get_all_values())
+        except HTTPException:
+            raise
+        except Exception as sheet_err:
+            print(f"Warning saat menghapus baris {row_idx} di Google Sheets {sheet_title}: {sheet_err}")
+            sheets_deleted = False
+            warning_msg = (
+                "Penghapusan disimpan ke antrean lokal. "
+                f"Pastikan {get_service_account_email()} memiliki hak Editor pada Google Sheets."
+            )
+    else:
+        warning_msg = "Koneksi Google Sheets tidak tersedia. Penghapusan dicatat di antrean lokal dan akan disinkronkan saat koneksi kembali."
+
+    conn = get_db()
+    try:
+        cursor = conn.cursor()
+        ts_str = now_wita().strftime("%Y-%m-%d %H:%M:%S")
+        if sheets_deleted:
+            cursor.execute("DELETE FROM cultivation_records WHERE module = ? AND row_idx = ?", (mod, row_idx))
+            _shift_local_rows_after_delete(cursor, mod, row_idx)
+            cursor.execute("DELETE FROM cultivation_sheet_cache WHERE module = ?", (mod,))
+            if mod == "sampling" and updated_sampling_rows:
+                filled_s = [
+                    r for r in updated_sampling_rows
+                    if clean_num(r.get("Bobot Total Sampel (g)"), default=None) not in (None, 0.0)
+                    and clean_num(r.get("Estimasi Biomassa (g)"), default=None) not in (None, 0.0)
+                ]
+                if filled_s:
+                    _sync_biomass_from_sampling(cursor, filled_s[-1])
+        else:
+            delete_payload = json.dumps({"row_idx": row_idx, "_deleted": True})
+            if existing_local:
+                cursor.execute("""
+                    UPDATE cultivation_records
+                    SET record_data = ?, synced_to_sheets = 0, operation = 'delete', updated_at = ?
+                    WHERE id = ?
+                """, (delete_payload, ts_str, existing_local["id"]))
+                cursor.execute(
+                    "DELETE FROM cultivation_records WHERE module = ? AND row_idx = ? AND id != ?",
+                    (mod, row_idx, existing_local["id"]),
+                )
+            else:
+                cursor.execute("""
+                    INSERT INTO cultivation_records (module, row_idx, record_data, synced_to_sheets, operation, created_at, updated_at)
+                    VALUES (?, ?, ?, 0, 'delete', ?, ?)
+                """, (mod, row_idx, delete_payload, ts_str, ts_str))
+        conn.commit()
+    except HTTPException:
+        raise
+    except Exception as db_err:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Gagal memproses penghapusan di SQLite: {str(db_err)}")
+    finally:
+        conn.close()
+
+    invalidate_cultivation_cache(mod)
+
+    return {
+        "status": "success",
+        "message": f"Data {sheet_title} baris #{row_idx} berhasil dihapus!" if sheets_deleted else f"Penghapusan {sheet_title} baris #{row_idx} dimasukkan ke antrean sinkronisasi lokal.",
+        "row_idx": row_idx,
+        "synced_to_sheets": sheets_deleted,
+        "warning": warning_msg,
+    }
+
+
+# ====================================================================
 # 5. SYNC PENDING LOCAL RECORDS TO GOOGLE SHEETS
 # ====================================================================
 @router.post("/sync/pending")
@@ -1516,7 +1672,8 @@ def sync_pending_records():
             SELECT id, module, row_idx, record_data, operation
             FROM cultivation_records
             WHERE synced_to_sheets = 0
-            ORDER BY id ASC
+            ORDER BY CASE WHEN LOWER(COALESCE(operation, '')) = 'delete' THEN 1 ELSE 0 END ASC,
+                     CASE WHEN LOWER(COALESCE(operation, '')) = 'delete' THEN -row_idx ELSE id END ASC
         """)
         pending = cursor.fetchall()
         if not pending:
@@ -1551,7 +1708,6 @@ def sync_pending_records():
             target_row = int(p["row_idx"] or 0)
 
             try:
-                rec = json.loads(p["record_data"])
                 if sheet_title not in worksheet_cache:
                     w = sh.worksheet(sheet_title)
                     worksheet_cache[sheet_title] = w
@@ -1560,6 +1716,24 @@ def sync_pending_records():
                     w = worksheet_cache[sheet_title]
 
                 all_vals = sheet_vals_cache[sheet_title]
+
+                if operation == "delete":
+                    if target_row < 2 or target_row - 1 >= len(all_vals):
+                        cursor.execute("DELETE FROM cultivation_records WHERE id = ?", (rec_id,))
+                        conn.commit()
+                        synced_count += 1
+                        continue
+                    if _is_footer_row(all_vals[target_row - 1]):
+                        raise ValueError(f"Baris #{target_row} berisi Petunjuk/Catatan dan tidak boleh dihapus.")
+                    w.delete_rows(target_row)
+                    sheet_vals_cache[sheet_title] = w.get_all_values()
+                    cursor.execute("DELETE FROM cultivation_records WHERE id = ?", (rec_id,))
+                    _shift_local_rows_after_delete(cursor, mod, target_row)
+                    conn.commit()
+                    synced_count += 1
+                    continue
+
+                rec = json.loads(p["record_data"])
 
                 # Tentukan posisi baris yang aman agar tidak menimpa header, footer, atau data existing
                 needs_insert = False

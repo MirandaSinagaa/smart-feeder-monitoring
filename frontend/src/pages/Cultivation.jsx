@@ -10,6 +10,7 @@ import {
     RefreshCw, 
     Plus, 
     Edit2, 
+    Trash2,
     ExternalLink, 
     Search, 
     CheckCircle2, 
@@ -76,9 +77,13 @@ const Cultivation = () => {
     const [editingRowIdx, setEditingRowIdx] = useState(null);
     const [formData, setFormData] = useState({});
 
+    // Modal Konfirmasi Hapus State
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+
     // Kunci scroll body ketika modal terbuka agar selalu berada di tengah viewport
     useEffect(() => {
-        if (isModalOpen) {
+        if (isModalOpen || deleteTarget) {
             document.body.style.overflow = 'hidden';
         } else {
             document.body.style.overflow = '';
@@ -86,7 +91,7 @@ const Cultivation = () => {
         return () => {
             document.body.style.overflow = '';
         };
-    }, [isModalOpen]);
+    }, [isModalOpen, deleteTarget]);
 
     // Fetch Data Modul Aktif saat Tab Berubah
     useEffect(() => {
@@ -213,6 +218,38 @@ const Cultivation = () => {
         setEditingRowIdx(row.row_idx);
         setFormData({ ...row });
         setIsModalOpen(true);
+    };
+
+    // Buka Modal Konfirmasi Hapus Baris
+    const handleOpenDeleteModal = (row) => {
+        setDeleteTarget(row);
+    };
+
+    // Eksekusi Hapus Baris (DELETE ke FastAPI & Google Sheets)
+    const handleConfirmDelete = async () => {
+        if (!deleteTarget?.row_idx) return;
+        setIsDeleting(true);
+        try {
+            const res = await api.delete(`/api/cultivation/${activeTab}/${deleteTarget.row_idx}`);
+            if (res.data && res.data.status === 'success') {
+                if (showToast) {
+                    if (res.data.synced_to_sheets) {
+                        showToast(res.data.message || 'Data berhasil dihapus dari sistem dan Google Sheets!', 'success');
+                    } else {
+                        showToast(res.data.warning || 'Penghapusan disimpan di antrean lokal.', 'warning');
+                    }
+                }
+                setDeleteTarget(null);
+                fetchModuleData(true);
+            }
+        } catch (err) {
+            console.error('Gagal menghapus catatan:', err);
+            if (showToast) {
+                showToast(err.response?.data?.detail || 'Gagal menghapus data dari Google Sheets', 'error');
+            }
+        } finally {
+            setIsDeleting(false);
+        }
     };
 
     // Simpan Form (POST / PUT ke FastAPI & Google Sheets)
@@ -407,7 +444,8 @@ const Cultivation = () => {
                     <ChecklistView 
                         data={checklistData} 
                         isLoading={isLoading} 
-                        onEdit={handleOpenEditModal} 
+                        onEdit={handleOpenEditModal}
+                        onDelete={handleOpenDeleteModal}
                         searchQuery={searchQuery}
                         setSearchQuery={setSearchQuery}
                     />
@@ -419,6 +457,7 @@ const Cultivation = () => {
                         data={feedingData} 
                         isLoading={isLoading} 
                         onEdit={handleOpenEditModal}
+                        onDelete={handleOpenDeleteModal}
                         searchQuery={searchQuery}
                         setSearchQuery={setSearchQuery}
                     />
@@ -430,6 +469,7 @@ const Cultivation = () => {
                         data={samplingData} 
                         isLoading={isLoading} 
                         onEdit={handleOpenEditModal}
+                        onDelete={handleOpenDeleteModal}
                         searchQuery={searchQuery}
                         setSearchQuery={setSearchQuery}
                     />
@@ -441,6 +481,7 @@ const Cultivation = () => {
                         data={maintenanceData} 
                         isLoading={isLoading} 
                         onEdit={handleOpenEditModal}
+                        onDelete={handleOpenDeleteModal}
                         searchQuery={searchQuery}
                         setSearchQuery={setSearchQuery}
                     />
@@ -861,6 +902,71 @@ const Cultivation = () => {
                 </div>,
                 document.body
             )}
+
+            {/* Modal Konfirmasi Hapus Data */}
+            {deleteTarget && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
+                                    <Trash2 size={18} />
+                                </div>
+                                <div>
+                                    <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                                        Hapus Catatan {deleteTarget.No ? `#${deleteTarget.No}` : `Baris #${deleteTarget.row_idx}`}?
+                                    </h4>
+                                    <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                                        Sheet: {tabs.find(t => t.id === activeTab)?.desc}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setDeleteTarget(null)}
+                                disabled={isDeleting}
+                                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            Data tanggal <strong>{deleteTarget.Tanggal || '-'}</strong> akan dihapus permanen dari daftar dan Google Sheets. Tindakan ini tidak dapat dibatalkan.
+                        </p>
+
+                        <div className="pt-2 flex items-center justify-end gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setDeleteTarget(null)}
+                                disabled={isDeleting}
+                                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleConfirmDelete}
+                                disabled={isDeleting}
+                                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                            >
+                                {isDeleting ? (
+                                    <>
+                                        <RefreshCw size={13} className="animate-spin" />
+                                        <span>Menghapus...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Trash2 size={13} />
+                                        <span>Hapus Data</span>
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
         </div>
     );
 };
@@ -868,7 +974,7 @@ const Cultivation = () => {
 // ====================================================================
 // SUB-KOMPONEN TABEL 1: CHECKLIST HARIAN
 // ====================================================================
-const ChecklistView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery }) => {
+const ChecklistView = ({ data, isLoading, onEdit, onDelete, searchQuery, setSearchQuery }) => {
     const rows = useMemo(() => data?.rows || [], [data?.rows]);
     const [currentPage, setCurrentPage] = useState(1);
 
@@ -882,7 +988,7 @@ const ChecklistView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery })
         );
     }, [rows, searchQuery]);
 
-    const displayRows = useMemo(() => [...filteredRows].reverse(), [filteredRows]);
+    const displayRows = useMemo(() => [...filteredRows], [filteredRows]);
     const totalPages = Math.max(1, Math.ceil(displayRows.length / 10));
     const activePage = Math.min(currentPage, totalPages);
 
@@ -964,13 +1070,22 @@ const ChecklistView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery })
                                     </td>
                                     <td className="px-3 py-2 text-slate-500 truncate max-w-[140px]">{r.Catatan || '-'}</td>
                                     <td className="px-3 py-2 text-right">
-                                        <button
-                                            onClick={() => onEdit(r)}
-                                            className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                                            title="Edit baris ini"
-                                        >
-                                            <Edit2 size={13} />
-                                        </button>
+                                        <div className="flex items-center justify-end gap-1">
+                                            <button
+                                                onClick={() => onEdit(r)}
+                                                className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                                                title="Edit baris ini"
+                                            >
+                                                <Edit2 size={13} />
+                                            </button>
+                                            <button
+                                                onClick={() => onDelete(r)}
+                                                className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                                                title="Hapus baris ini"
+                                            >
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))
@@ -992,7 +1107,7 @@ const ChecklistView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery })
 // ====================================================================
 // SUB-KOMPONEN TABEL 2: PEMBERIAN PAKAN
 // ====================================================================
-const FeedingView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery }) => {
+const FeedingView = ({ data, isLoading, onEdit, onDelete, searchQuery, setSearchQuery }) => {
     const rows = useMemo(() => data?.rows || [], [data?.rows]);
     const [currentPage, setCurrentPage] = useState(1);
 
@@ -1005,7 +1120,7 @@ const FeedingView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery }) =
         );
     }, [rows, searchQuery]);
 
-    const displayRows = useMemo(() => [...filteredRows].reverse(), [filteredRows]);
+    const displayRows = useMemo(() => [...filteredRows], [filteredRows]);
     const totalPages = Math.max(1, Math.ceil(displayRows.length / 10));
     const activePage = Math.min(currentPage, totalPages);
 
@@ -1077,13 +1192,22 @@ const FeedingView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery }) =
                                     </td>
                                     <td className="px-3 py-2 text-slate-500 truncate max-w-[120px]">{r.Catatan || '-'}</td>
                                     <td className="px-3 py-2 text-right">
-                                        <button
-                                            onClick={() => onEdit(r)}
-                                            className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                                            title="Edit pakan ini"
-                                        >
-                                            <Edit2 size={13} />
-                                        </button>
+                                        <div className="flex items-center justify-end gap-1">
+                                            <button
+                                                onClick={() => onEdit(r)}
+                                                className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                                                title="Edit pakan ini"
+                                            >
+                                                <Edit2 size={13} />
+                                            </button>
+                                            <button
+                                                onClick={() => onDelete(r)}
+                                                className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                                                title="Hapus pakan ini"
+                                            >
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))
@@ -1105,11 +1229,11 @@ const FeedingView = ({ data, isLoading, onEdit, searchQuery, setSearchQuery }) =
 // ====================================================================
 // SUB-KOMPONEN TABEL 3: SAMPLING IKAN
 // ====================================================================
-const SamplingView = ({ data, isLoading, onEdit }) => {
+const SamplingView = ({ data, isLoading, onEdit, onDelete }) => {
     const rows = useMemo(() => data?.rows || [], [data?.rows]);
     const [currentPage, setCurrentPage] = useState(1);
 
-    const displayRows = useMemo(() => [...rows].reverse(), [rows]);
+    const displayRows = useMemo(() => [...rows], [rows]);
     const totalPages = Math.max(1, Math.ceil(displayRows.length / 10));
     const activePage = Math.min(currentPage, totalPages);
 
@@ -1166,13 +1290,22 @@ const SamplingView = ({ data, isLoading, onEdit }) => {
                                     <td className="px-3 py-2 font-mono font-bold text-emerald-700 dark:text-emerald-400">{r['Estimasi Biomassa (g)']} g</td>
                                     <td className="px-3 py-2 font-mono">{r['Target Pakan/Hari (g)']} g</td>
                                     <td className="px-3 py-2 text-right">
-                                        <button
-                                            onClick={() => onEdit(r)}
-                                            className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                                            title="Edit sampling ini"
-                                        >
-                                            <Edit2 size={13} />
-                                        </button>
+                                        <div className="flex items-center justify-end gap-1">
+                                            <button
+                                                onClick={() => onEdit(r)}
+                                                className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                                                title="Edit sampling ini"
+                                            >
+                                                <Edit2 size={13} />
+                                            </button>
+                                            <button
+                                                onClick={() => onDelete(r)}
+                                                className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                                                title="Hapus sampling ini"
+                                            >
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))
@@ -1194,11 +1327,11 @@ const SamplingView = ({ data, isLoading, onEdit }) => {
 // ====================================================================
 // SUB-KOMPONEN TABEL 4: PERAWATAN KOLAM
 // ====================================================================
-const MaintenanceView = ({ data, isLoading, onEdit }) => {
+const MaintenanceView = ({ data, isLoading, onEdit, onDelete }) => {
     const rows = useMemo(() => data?.rows || [], [data?.rows]);
     const [currentPage, setCurrentPage] = useState(1);
 
-    const displayRows = useMemo(() => [...rows].reverse(), [rows]);
+    const displayRows = useMemo(() => [...rows], [rows]);
     const totalPages = Math.max(1, Math.ceil(displayRows.length / 10));
     const activePage = Math.min(currentPage, totalPages);
 
@@ -1249,13 +1382,22 @@ const MaintenanceView = ({ data, isLoading, onEdit }) => {
                                     <td className="px-3 py-2 font-mono">{r['Molase (ml)']} ml</td>
                                     <td className="px-3 py-2 font-mono text-emerald-700 dark:text-emerald-400 font-bold">{r['Total Bibis (ml)']} ml</td>
                                     <td className="px-3 py-2 text-right">
-                                        <button
-                                            onClick={() => onEdit(r)}
-                                            className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                                            title="Edit catatan ini"
-                                        >
-                                            <Edit2 size={13} />
-                                        </button>
+                                        <div className="flex items-center justify-end gap-1">
+                                            <button
+                                                onClick={() => onEdit(r)}
+                                                className="p-1.5 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                                                title="Edit catatan ini"
+                                            >
+                                                <Edit2 size={13} />
+                                            </button>
+                                            <button
+                                                onClick={() => onDelete(r)}
+                                                className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                                                title="Hapus catatan ini"
+                                            >
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))
