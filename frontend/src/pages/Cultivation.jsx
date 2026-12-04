@@ -20,7 +20,14 @@ import api from '../api';
 import { useSensor } from '../context/SensorContext';
 import Pagination from '../components/Pagination';
 
-const SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1-5Twlt3EUlWii5_3bXzSlF7qPSkBSQ2_FRHkLLkGdEg/edit?gid=1129568060#gid=1129568060";
+const SPREADSHEET_ID = "1-5Twlt3EUlWii5_3bXzSlF7qPSkBSQ2_FRHkLLkGdEg";
+const TAB_GIDS = {
+    checklist: "1314578261",
+    feeding: "1129568060",
+    sampling: "1907019685",
+    maintenance: "76515970",
+    recap: "1103580156",
+};
 
 const Cultivation = () => {
     const { tab } = useParams();
@@ -292,17 +299,17 @@ const Cultivation = () => {
                         </button>
 
                         {/* Tombol Buka di Google Sheets */}
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                window.open(SPREADSHEET_URL, '_blank');
-                            }}
+                        <a
+                            href={`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/edit?gid=${TAB_GIDS[activeTab] || "1314578261"}#gid=${TAB_GIDS[activeTab] || "1314578261"}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="px-4 py-2.5 bg-[#007ba7] hover:bg-[#006990] text-white rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-2 cursor-pointer active:scale-[0.99]"
                             title="Buka Spreadsheet di Tab Baru"
                         >
                             <span>Google Sheets</span>
                             <ExternalLink size={13} />
-                        </button>
+                        </a>
                     </div>
                 </div>
             </div>

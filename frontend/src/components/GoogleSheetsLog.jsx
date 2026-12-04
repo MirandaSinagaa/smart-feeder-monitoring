@@ -73,15 +73,15 @@ const GoogleSheetsLog = () => {
                             Menampilkan <span className="font-bold text-slate-800">{previewLogs.length}</span> baris telemetri terakhir dari total <span className="font-bold text-slate-800">{logs.length}</span> baris.
                         </p>
                         <div className="flex gap-2.5">
-                            <button 
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    window.open(SPREADSHEET_URL, '_blank');
-                                }}
+                            <a
+                                href={SPREADSHEET_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="text-slate-700 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-sky-900 dark:hover:text-sky-300 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all active:scale-[0.99] flex items-center gap-1.5 shadow-2xs cursor-pointer"
                             >
                                 <ExternalLink size={14} className="text-sky-700 dark:text-sky-400" /> Buka Google Sheets
-                            </button>
+                            </a>
                             <button 
                                 onClick={(e) => {
                                     e.stopPropagation();

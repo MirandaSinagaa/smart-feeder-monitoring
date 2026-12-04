@@ -88,14 +88,16 @@ const SpreadsheetView = () => {
                             <span className="hidden sm:inline">{isFullscreen ? 'Normal' : 'Fullscreen'}</span>
                         </button>
 
-                        <button
-                            onClick={() => window.open(DIRECT_URL, '_blank')}
+                        <a
+                            href={DIRECT_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="px-4 py-2.5 bg-[#007ba7] hover:bg-[#006990] text-white rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-2 cursor-pointer active:scale-[0.99] whitespace-nowrap"
                             title="Buka Spreadsheet di Tab Baru"
                         >
                             <span>Buka di Google Sheets</span>
                             <ExternalLink size={13} />
-                        </button>
+                        </a>
                     </div>
                 </div>
             </div>

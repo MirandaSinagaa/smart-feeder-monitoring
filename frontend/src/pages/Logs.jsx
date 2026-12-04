@@ -78,17 +78,17 @@ const Logs = () => {
                             <span>{isRefreshing ? 'Menyegarkan...' : 'Segarkan Data'}</span>
                         </button>
 
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                window.open(SPREADSHEET_URL, '_blank');
-                            }}
+                        <a
+                            href={SPREADSHEET_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="px-3.5 py-2.5 bg-[#007ba7] hover:bg-[#006990] text-white rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-2 cursor-pointer active:scale-[0.99]"
                             title="Buka Spreadsheet di Tab Baru"
                         >
                             <span>Google Sheets</span>
                             <ExternalLink size={13} />
-                        </button>
+                        </a>
 
                         <button
                             onClick={(e) => {
